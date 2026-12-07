@@ -1,7 +1,7 @@
 {
   "name": "chessgames",
   "displayName": "Chess Games",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Find every chess game in a stream VOD, cut each one (short games joined to about 20 minutes) into a video with no move missing, and make a thumbnail for each.",
   "author": { "name": "vanimio", "url": "https://github.com/vanimio" },
   "homepage": "https://github.com/vanimio/chessgamme-extractor",

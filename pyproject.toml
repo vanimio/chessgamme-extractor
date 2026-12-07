@@ -1,6 +1,6 @@
 [project]
 name = "chessvod"
-version = "0.2.0"
+version = "0.2.1"
 description = "Find every chess game in a stream VOD, cut them into videos and make thumbnails"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"

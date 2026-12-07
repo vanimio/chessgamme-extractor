@@ -40,6 +40,25 @@ Chess.com-Account: vanimio
 
 Alternativ die Umgebungsvariable `CHESSVOD_CHESSCOM=vanimio` setzen.
 
+### Wünsche und Einstellungen
+
+Alles, was Claude bei jedem Lauf beachten soll, gehört in dieselbe `CLAUDE.md`, zum Beispiel:
+
+```
+## Schach-Videos (/chessgames:extract)
+
+- Chess.com-Account: vanimio
+- Thumbnails: 10 pro Video, jedes mit anderem Bild und anderem Text
+- Thumbnail-Text: 2 bis 5 Wörter, Deutsch, locker, ohne irreführendes Clickbait
+- Titel: 3 Vorschläge pro Video, mit Gegner und Ergebnis
+```
+
+Für einen einzelnen Lauf schreibst du es einfach hinter den Befehl, das gilt dann vor der `CLAUDE.md`:
+
+```
+/chessgames:extract stream.mp4 nur 3 Thumbnails, Titel auf Englisch
+```
+
 Die Ergebnisse landen in `chess-output/<VOD-Name>/`:
 
 ```
@@ -51,7 +70,7 @@ chess-output/stream/
     ├── 01.mp4       das Video
     ├── 01.txt       Titel, Beschreibung, Kapitel, Gegner, Wertung, Ergebnis, Link
     ├── 01-frames.jpg  Kandidaten fürs Thumbnail
-    └── 01-thumb.jpg   das Thumbnail
+    └── 01-thumb.jpg   das Thumbnail (bei mehreren: 01-thumb-1.jpg, 01-thumb-2.jpg, …)
 ```
 
 ## Wie die Partien erkannt werden
@@ -90,8 +109,8 @@ Claude ruft sie über den Skill auf. Man kann sie aber auch selbst nutzen, mit `
 | `chessvod scan <datei> [--chesscom name] [--stream-start "JJJJ-MM-TT HH:MM"] [--month JJJJ-MM]` | findet die Partien, gleicht sie mit chess.com ab, schreibt `games.json` und die Prüfbilder |
 | `chessvod plan <datei> [--short 15] [--target 20]` | fasst Partien zu Videos zusammen |
 | `chessvod cut <datei> [--reencode]` | schneidet die Videos (Standard: verlustfrei kopieren) |
-| `chessvod frames <datei> <n>` | Kandidatenbilder fürs Thumbnail von Video n |
-| `chessvod thumb <datei> <n> --at <sek> --text "…" [--accent "…"]` | baut das Thumbnail |
+| `chessvod frames <datei> <n> [--count 6]` | Kandidatenbilder fürs Thumbnail von Video n |
+| `chessvod thumb <datei> <n> --at <sek> --text "…" [--accent "…"] [--variant k]` | baut das Thumbnail (mit `--variant` mehrere pro Video: `NN-thumb-k.jpg`) |
 | `chessvod run <datei>` | scan, plan und cut in einem Rutsch |
 
 ## Grenzen

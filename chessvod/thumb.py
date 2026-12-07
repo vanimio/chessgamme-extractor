@@ -238,7 +238,7 @@ def sheet(path: str, times: list[tuple[str, float]], out: Path) -> Path:
         d.rectangle((0, 0, 640, 40), fill=(0, 0, 0))
         d.text((10, 6), f"{label}", font=_font(26), fill=(255, 255, 255))
         tiles.append(tile)
-    cols = 2
+    cols = 2 if len(tiles) <= 8 else 3
     grid = Image.new("RGB", (640 * cols, 360 * ((len(tiles) + cols - 1) // cols)), (0, 0, 0))
     for i, tile in enumerate(tiles):
         grid.paste(tile, ((i % cols) * 640, (i // cols) * 360))

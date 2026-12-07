@@ -186,15 +186,17 @@ def frames(a):
         near = [s for s in seen if lo <= s <= hi]
         return min(near, key=lambda s: abs(s - t)) if near else t
 
-    picks = []
-    for i in v["games"]:
+    # the final position of each game first, then moments spread evenly through it
+    per_game = -(-a.count // len(v["games"]))
+    rounds = [[(f"game #{i + 1}, final position", found[i]["last_move"] + 1.0)] for i in v["games"]]
+    for r, i in zip(rounds, v["games"]):
         g = found[i]
         lo, hi, span = g["first_move"], g["last_move"] + 1.0, g["last_move"] - g["first_move"]
-        picks += [(f"game #{i + 1}, final position", g["last_move"] + 1.0),
-                  (f"game #{i + 1}, two thirds in", on_board(lo + span * 2 / 3, lo, hi)),
-                  (f"game #{i + 1}, a third in", on_board(lo + span / 3, lo, hi))]
-    picks = picks[:6]
-    labelled = [(f"{chr(65 + j)}  {stamp(t)}  {label}", t) for j, (label, t) in enumerate(picks)]
+        for k in range(per_game - 1, 0, -1):
+            r.append((f"game #{i + 1}, {round(100 * k / per_game)}% in", on_board(lo + span * k / per_game, lo, hi)))
+    picks = [r[k] for k in range(per_game) for r in rounds if k < len(r)][:a.count]
+    picks.sort(key=lambda p: p[1])
+    labelled = [(f"{j}  {stamp(t)}  {label}", t) for j, (label, t) in enumerate(picks, 1)]
     path = thumb.sheet(a.source, labelled, work / "videos" / f"{a.n:02d}-frames.jpg")
     for label, t in labelled:
         print(f"{label}  (--at {t:.1f})")
@@ -203,7 +205,7 @@ def frames(a):
 
 def make_thumb(a):
     work = workdir(a.source)
-    out = work / "videos" / f"{a.n:02d}-thumb.jpg"
+    out = work / "videos" / (f"{a.n:02d}-thumb-{a.variant}.jpg" if a.variant else f"{a.n:02d}-thumb.jpg")
     out.parent.mkdir(exist_ok=True)
     thumb.make(a.source, a.at, a.text, out, a.accent or "")
     print(f"thumbnail -> {out.resolve()}")
@@ -223,7 +225,10 @@ def main():
     ap.add_argument("--target", type=float, default=20, help="plan: until joined games reach this many minutes")
     ap.add_argument("--reencode", action="store_true", help="cut: cut on the exact frame instead of copying")
     ap.add_argument("--encoder", default="libx264", help="cut --reencode: e.g. h264_nvenc")
+    ap.add_argument("--count", type=int, default=6, help="frames: how many candidate frames")
     ap.add_argument("--at", type=float, help="thumb: the frame, in seconds of the stream")
+    ap.add_argument("--variant", type=int, help="thumb: number of this thumbnail when there are several "
+                                                "(writes NN-thumb-K.jpg)")
     ap.add_argument("--text", help="thumb: the big text")
     ap.add_argument("--accent", help="thumb: a second line in yellow")
     a = ap.parse_args()

@@ -16,6 +16,20 @@ seconds more. Extra seconds are fine; a missing move is not.
 
 Run every command from the folder the VOD is in. Results go to `chess-output/<VOD name>/`.
 
+## The user's wishes
+
+Before you start, collect the user's wishes from their request and from any `CLAUDE.md` (the
+folder of the VOD and the folders above it). The request wins where they differ. Typical ones:
+
+- **chess.com account** (step 2)
+- **how many thumbnails per video** (step 6; default 1) and wishes for them: style, text, faces
+- **wishes for titles and descriptions** (step 7): style, length, what goes in, how many
+  suggestions per video (default 1)
+- **grouping**: other limits than 15 and 20 minutes (step 4)
+
+Follow them in every step. If a wish can't be done with the commands below, say so once, at the
+start, instead of quietly leaving it out.
+
 ## 1. Check the setup (first time only)
 
 ```
@@ -105,13 +119,15 @@ exact frame instead (slower).
 For each video:
 
 ```
-uv run --project "${CLAUDE_PLUGIN_ROOT}" chessvod frames "<file>" <n>
+uv run --project "${CLAUDE_PLUGIN_ROOT}" chessvod frames "<file>" <n> --count <frames>
 ```
 
-Look at `videos/NN-frames.jpg`: up to six candidate frames, labelled A to F with their time. Pick
-one where the board shows the game's key moment and the face is expressive. Then write the text:
-two to five punchy words in the user's language, true to the game (the result, the blunder, the
-mate, the comeback); optionally a second, yellow line with `--accent`.
+`--count` is how many candidate frames to look at (default 6); for several thumbnails per video
+ask for at least twice as many frames as thumbnails. Look at `videos/NN-frames.jpg`: the
+candidates, numbered, with their time and where in the game they are. Pick one where the board
+shows the game's key moment and the face is expressive. Then write the text: two to five punchy
+words in the user's language, true to the game (the result, the blunder, the mate, the
+comeback), following the user's wishes; optionally a second, yellow line with `--accent`.
 
 ```
 uv run --project "${CLAUDE_PLUGIN_ROOT}" chessvod thumb "<file>" <n> --at <seconds> --text "..." --accent "..."
@@ -121,15 +137,21 @@ Look at `videos/NN-thumb.jpg`. The facecam sits left, the board right, the text 
 If the text is hard to read, the face is cut off or the board is unclear, pick another frame or
 shorten the text and run it again.
 
+For several thumbnails per video, add `--variant 1`, `--variant 2`, ... : they're saved as
+`NN-thumb-1.jpg`, `NN-thumb-2.jpg`, ... Make them really different, each with its own frame and
+its own text (another angle on the game: the result, the key moment, the opponent, the
+reaction), so the user has a choice. Look at each one.
+
 ## 7. Titles
 
 Add a title and a short description at the top of each `NN.txt`, in the user's language, above
-the chapters. Keep them honest to what happens in the games; with chess.com the opponents,
+the chapters, following the user's wishes; if they want several suggestions, list them numbered. Keep them honest to what happens in the games; with chess.com the opponents,
 ratings and results are in the file, and the description can link the games.
 
 ## 8. Hand it over
 
-Show a short table: video, games, length, title, thumbnail text. Give the folder path. Offer
+Show a short table: video, games, length, title, thumbnail text (with several thumbnails or
+titles per video, the files and all the texts). Give the folder path. Offer
 changes in plain terms ("swap the thumbnail of video 2", "split video 1", "leave out game 4"):
 edit `games.json` or `videos.json` and run the step again; nothing is scanned twice unless the
 user asks.
