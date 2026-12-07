@@ -1,0 +1,12 @@
+{
+  "name": "chessgames",
+  "description": "Chess Games: chess stream VODs into one video per game, inside Claude Code",
+  "owner": { "name": "vanimio", "url": "https://github.com/vanimio" },
+  "plugins": [
+    {
+      "name": "chessgames",
+      "source": "./",
+      "description": "Find every chess game in a stream VOD, cut them into videos with no move missing, and make thumbnails."
+    }
+  ]
+}

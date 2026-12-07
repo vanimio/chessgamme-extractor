@@ -1,0 +1,24 @@
+[project]
+name = "chessvod"
+version = "0.1.0"
+description = "Find every chess game in a stream VOD, cut them into videos and make thumbnails"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=2",
+    "opencv-python-headless>=4.10",
+    "pillow>=10.1",
+]
+
+[project.scripts]
+chessvod = "chessvod.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

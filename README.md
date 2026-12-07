@@ -1,0 +1,85 @@
+# chessgamme-extractor
+
+Ein Claude-Code-Plugin, das aus einem Schach-Stream-VOD **jede Partie findet, als eigenes Video schneidet** und für jedes Video ein **Thumbnail** baut.
+
+- **Keine Züge fehlen:** Jeder Schnitt beginnt 6 s vor dem ersten Zug und endet bis zu 15 s nach dem letzten. Erster und letzter Zug werden auf eine Viertelsekunde genau bestimmt.
+- **Kurze Partien zusammen:** Partien unter 15 Minuten werden hintereinandergehängt, bis ein Video 20 Minuten erreicht. Was das nicht schafft (vor einer langen Partie oder am Stream-Ende), fliegt raus.
+- **Thumbnails:** Ein Screenshot aus dem Video wird zu 1280×720 umgebaut: Facecam links, Brett rechts, großer Text oben. Den Text schreibt Claude passend zur Partie.
+
+## Installation
+
+Voraussetzungen: [Claude Code](https://code.claude.com), Git, ffmpeg und uv. Unter Windows:
+
+```
+winget install --id=Gyan.FFmpeg -e
+winget install --id=astral-sh.uv -e
+```
+
+Dann in PowerShell:
+
+```
+claude plugin install chessgames --marketplace vanimio/chessgamme-extractor
+```
+
+## Benutzung
+
+In den Ordner mit dem VOD wechseln, Claude Code starten (oder in der Desktop-App den Tab „Code“ mit diesem Ordner öffnen) und eingeben:
+
+```
+/chessgames:extract stream.mp4
+```
+
+Claude führt dann die Schritte aus, prüft jede Partie anhand von Bildern und fragt vor jedem Befehl nach.
+
+Die Ergebnisse landen in `chess-output/<VOD-Name>/`:
+
+```
+chess-output/stream/
+├── games.json       alle gefundenen Partien mit Schnittzeiten (zum Korrigieren)
+├── checks/01.jpg    pro Partie: Bild vor dem ersten und nach dem letzten Zug
+├── videos.json      welche Partien in welches Video kommen
+└── videos/
+    ├── 01.mp4       das Video
+    ├── 01.txt       Titel, Beschreibung, Kapitel (bei mehreren Partien)
+    ├── 01-frames.jpg  Kandidaten fürs Thumbnail
+    └── 01-thumb.jpg   das Thumbnail
+```
+
+## Wie die Partien erkannt werden
+
+Das Tool liest das Brett direkt aus dem Video:
+
+1. **Brett finden:** das größte 8×8-Schachmuster im Bild, egal wo es im Stream-Layout sitzt.
+2. **Belegung ablesen:** Für jedes Feld wird die Mitte mit den eigenen Ecken verglichen. So wird erkannt, ob eine Figur darauf steht, auch bei markierten Feldern und Holzoptik.
+3. **Partien abgrenzen:**
+   - Eine Partie **beginnt** mit der Grundstellung.
+   - Während der Partie verschwinden Figuren nur (Schlagen), sie kommen nie zurück.
+   - Eine Partie **endet**, wenn die Grundstellung wiederkommt, Figuren zurückkehren (Analyse, Ergebnisfenster) oder das Brett endgültig weg ist.
+   - Ein Alert übers Brett oder ein kurzer Szenenwechsel (bis 3 Minuten) beendet keine Partie, solange danach weitergespielt wird.
+4. **Genau einmessen:** An den Grenzen wird mit 4 Bildern pro Sekunde nachgeschaut, wann genau der erste und der letzte Zug passiert ist.
+
+Der Durchlauf liest nur die Keyframes (bei Twitch alle 2 Sekunden). Ein 8-Stunden-VOD ist so in wenigen Minuten durch.
+
+## Befehle
+
+Claude ruft sie über den Skill auf. Man kann sie aber auch selbst nutzen, mit `uv run --project <Plugin-Ordner> chessvod ...`:
+
+| Befehl | Was er macht |
+|---|---|
+| `chessvod doctor` | prüft ffmpeg |
+| `chessvod scan <datei>` | findet die Partien, schreibt `games.json` und die Prüfbilder |
+| `chessvod plan <datei> [--short 15] [--target 20]` | fasst Partien zu Videos zusammen |
+| `chessvod cut <datei> [--reencode]` | schneidet die Videos (Standard: verlustfrei kopieren) |
+| `chessvod frames <datei> <n>` | Kandidatenbilder fürs Thumbnail von Video n |
+| `chessvod thumb <datei> <n> --at <sek> --text "…" [--accent "…"]` | baut das Thumbnail |
+| `chessvod run <datei>` | scan, plan und cut in einem Rutsch |
+
+## Grenzen
+
+- Das Brett muss im Stream gut sichtbar sein. Sehr kleine Bretter (unter etwa einem Drittel der Bildhöhe) werden nicht gefunden.
+- Das Tool unterscheidet keine Figurenarten, nur „Feld besetzt oder leer“. Das reicht für Anfang und Ende, liefert aber keine Partienotation.
+- Pfeile, die während einer eigenen Partie aufs Brett gezeichnet werden, können wie Figuren aussehen.
+
+## Kosten
+
+Die Software ist kostenlos. In Claude fallen nur wenige Tokens an, weil kein Transkript gelesen wird: im Wesentlichen die Prüfbilder und Thumbnails, die Claude sich anschaut.

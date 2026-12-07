@@ -1,0 +1,158 @@
+"""chessvod: find every chess game in a stream VOD, cut them into videos, make thumbnails.
+
+chessvod doctor                      check that ffmpeg is there
+chessvod scan <file>                 find the games, save games.json and a check picture per game
+chessvod plan <file>                 group the games into videos (videos.json)
+chessvod cut <file>                  cut the videos, with chapters for videos of several games
+chessvod frames <file> <n>           candidate frames for video n's thumbnail
+chessvod thumb <file> <n> --at S --text "..." [--accent "..."]
+chessvod run <file>                  scan, plan and cut in one go
+"""
+import argparse
+import json
+import re
+import shutil
+import sys
+from pathlib import Path
+
+from chessvod import games, thumb
+from chessvod.cut import cut, stamp
+
+
+def workdir(src: str) -> Path:
+    d = Path("chess-output") / re.sub(r"\W+", "_", Path(src).stem).strip("_")
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def load(path: Path) -> dict:
+    if not path.exists():
+        raise SystemExit(f"{path} is missing; run the step before first")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def doctor(a):
+    ok = True
+    for tool in ("ffmpeg", "ffprobe"):
+        found = shutil.which(tool)
+        ok &= bool(found)
+        print(f"{tool:8} {'ok  ' + found if found else 'MISSING: install it (Windows: winget install --id=Gyan.FFmpeg -e)'}")
+    sys.exit(0 if ok else 1)
+
+
+def scan(a):
+    src, work = a.source, workdir(a.source)
+    found, samples = games.scan(src, progress=lambda t: print(f"  scanned {stamp(t)}", flush=True))
+    (work / "games.json").write_text(json.dumps({"source": str(Path(src).resolve()), "games": found}, indent=1),
+                                     encoding="utf-8")
+    (work / "readings.json").write_text(json.dumps(samples), encoding="utf-8")
+    checks = work / "checks"
+    checks.mkdir(exist_ok=True)
+    for k, g in enumerate(found, 1):
+        thumb.sheet(src, [(f"#{k} start {stamp(g['first_move'] - 1)}: before the first move", g["first_move"] - 1.0),
+                          (f"#{k} end {stamp(g['last_move'] + 1)}: after the last move", g["last_move"] + 1.0)],
+                    checks / f"{k:02d}.jpg")
+        print(f"#{k:<2} {stamp(g['cut'][0])}-{stamp(g['cut'][1])}  ({stamp(games.length(g))})  "
+              f"first move {stamp(g['first_move'])}  last move {stamp(g['last_move'])}  "
+              f"{g['changes']} position changes  ended: {g['ended_by']}")
+    print(f"{len(found)} games -> {(work / 'games.json').resolve()}")
+    print(f"check pictures -> {checks.resolve()}")
+
+
+def plan(a):
+    work = workdir(a.source)
+    found = load(work / "games.json")["games"]
+    videos, left = games.group(found, a.short * 60, a.target * 60)
+    out = [{"games": v, "spans": [found[i]["cut"] for i in v],
+            "length": round(sum(games.length(found[i]) for i in v), 1)} for v in videos]
+    (work / "videos.json").write_text(json.dumps({"videos": out, "left_out": left}, indent=1), encoding="utf-8")
+    for n, v in enumerate(out, 1):
+        print(f"video {n:02d}: games {', '.join(f'#{i + 1}' for i in v['games'])}  ({stamp(v['length'])})")
+    if left:
+        print(f"left out (short games that don't reach {a.target} min together): "
+              + ", ".join(f"#{i + 1} ({stamp(games.length(found[i]))})" for i in left))
+    print(f"-> {(work / 'videos.json').resolve()}")
+
+
+def cut_all(a):
+    work = workdir(a.source)
+    found = load(work / "games.json")["games"]
+    plan_ = load(work / "videos.json")["videos"]
+    out = work / "videos"
+    out.mkdir(exist_ok=True)
+    suffix = Path(a.source).suffix if a.reencode is False and Path(a.source).suffix else ".mp4"
+    for n, v in enumerate(plan_, 1):
+        path = out / f"{n:02d}{suffix}"
+        starts = cut(a.source, v["spans"], path, a.reencode, a.encoder)
+        notes = [f"Video {n:02d}: {len(v['games'])} game(s), {stamp(v['length'])}", ""]
+        if len(v["games"]) > 1:
+            notes += ["Chapters:"] + [f"{stamp(s)} Game {k}" for k, s in enumerate(starts, 1)] + [""]
+        notes += ["In the stream:"] + [f"Game {k}: {stamp(found[i]['cut'][0])}-{stamp(found[i]['cut'][1])}"
+                                       for k, i in enumerate(v["games"], 1)]
+        path.with_suffix(".txt").write_text("\n".join(notes) + "\n", encoding="utf-8")
+        print(f"video {n:02d} -> {path.resolve()}")
+
+
+def frames(a):
+    work = workdir(a.source)
+    found = load(work / "games.json")["games"]
+    v = load(work / "videos.json")["videos"][a.n - 1]
+    seen = [t for t, occ in load(work / "readings.json") if occ is not None] if (work / "readings.json").exists() else []
+
+    def on_board(t: float, lo: float, hi: float) -> float:
+        """The nearest moment to t, within the game, where the board was on screen."""
+        near = [s for s in seen if lo <= s <= hi]
+        return min(near, key=lambda s: abs(s - t)) if near else t
+
+    picks = []
+    for i in v["games"]:
+        g = found[i]
+        lo, hi, span = g["first_move"], g["last_move"] + 1.0, g["last_move"] - g["first_move"]
+        picks += [(f"game #{i + 1}, final position", g["last_move"] + 1.0),
+                  (f"game #{i + 1}, two thirds in", on_board(lo + span * 2 / 3, lo, hi)),
+                  (f"game #{i + 1}, a third in", on_board(lo + span / 3, lo, hi))]
+    picks = picks[:6]
+    labelled = [(f"{chr(65 + j)}  {stamp(t)}  {label}", t) for j, (label, t) in enumerate(picks)]
+    path = thumb.sheet(a.source, labelled, work / "videos" / f"{a.n:02d}-frames.jpg")
+    for label, t in labelled:
+        print(f"{label}  (--at {t:.1f})")
+    print(f"-> {path.resolve()}")
+
+
+def make_thumb(a):
+    work = workdir(a.source)
+    out = work / "videos" / f"{a.n:02d}-thumb.jpg"
+    out.parent.mkdir(exist_ok=True)
+    thumb.make(a.source, a.at, a.text, out, a.accent or "")
+    print(f"thumbnail -> {out.resolve()}")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="chessvod", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["doctor", "scan", "plan", "cut", "frames", "thumb", "run"])
+    ap.add_argument("source", nargs="?", help="the VOD file")
+    ap.add_argument("n", nargs="?", type=int, help="frames, thumb: the video number")
+    ap.add_argument("--short", type=float, default=15, help="plan: games shorter than this many minutes are joined")
+    ap.add_argument("--target", type=float, default=20, help="plan: until joined games reach this many minutes")
+    ap.add_argument("--reencode", action="store_true", help="cut: cut on the exact frame instead of copying")
+    ap.add_argument("--encoder", default="libx264", help="cut --reencode: e.g. h264_nvenc")
+    ap.add_argument("--at", type=float, help="thumb: the frame, in seconds of the stream")
+    ap.add_argument("--text", help="thumb: the big text")
+    ap.add_argument("--accent", help="thumb: a second line in yellow")
+    a = ap.parse_args()
+    if a.cmd == "doctor":
+        return doctor(a)
+    if not a.source or not Path(a.source).exists():
+        raise SystemExit(f"video not found: {a.source}")
+    if a.cmd in ("frames", "thumb") and not a.n:
+        raise SystemExit(f"{a.cmd} needs the video number, e.g. chessvod {a.cmd} {a.source} 1")
+    if a.cmd == "thumb" and (a.at is None or not a.text):
+        raise SystemExit("thumb needs --at <seconds> and --text \"...\"")
+    if a.cmd == "run":
+        scan(a), plan(a), cut_all(a)
+        return
+    {"scan": scan, "plan": plan, "cut": cut_all, "frames": frames, "thumb": make_thumb}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()
