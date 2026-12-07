@@ -1,23 +1,9 @@
 import numpy as np
-import pytest
 
 from chessvod import board, games, thumb
 from chessvod.cut import cut
 from chessvod.video import probe
 from tests import fakevod
-
-
-@pytest.fixture(scope="session")
-def vod(tmp_path_factory):
-    path = tmp_path_factory.mktemp("vod") / "stream.mp4"
-    truth = fakevod.make(path)
-    return path, truth
-
-
-@pytest.fixture(scope="session")
-def scanned(vod):
-    path, _ = vod
-    return games.scan(str(path))
 
 
 def test_reads_the_starting_position_and_every_piece():

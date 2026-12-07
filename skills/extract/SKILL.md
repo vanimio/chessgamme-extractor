@@ -26,8 +26,13 @@ If ffmpeg is missing, tell the user the install command it prints and stop.
 
 ## 2. Find the games
 
+Find the user's chess.com username first: the user's request, a `CLAUDE.md` (for example a line
+"Chess.com-Account: name"), or the `CHESSVOD_CHESSCOM` environment variable, which `scan` reads by
+itself. If there is none, ask once whether they play on chess.com and under which name; without
+one, leave out `--chesscom`.
+
 ```
-uv run --project "${CLAUDE_PLUGIN_ROOT}" chessvod scan "<file>"
+uv run --project "${CLAUDE_PLUGIN_ROOT}" chessvod scan "<file>" --chesscom <username>
 ```
 
 It reads the board at every keyframe (about every 2 seconds), which takes a few minutes for a long
@@ -36,12 +41,30 @@ of a second. A game starts with the starting position; it ends when the starting
 back, pieces reappear (analysis, a popup) or the board is gone for good. Each cut runs from 6 s
 before the first move to 15 s after the last (less if the next thing starts sooner).
 
+With `--chesscom` it then fetches the user's games from chess.com's public history (no login, no
+key) and lines them up with the games on screen. Then the history decides which games there
+are, and each game ends where chess.com recorded its end, so a resignation or a timeout after
+the last move is inside the cut (8 s after that end). Each line then shows the players, the
+result and whether the **final position on screen matches chess.com**. It also lists what it
+left out: games on screen that aren't in the history (an analysis board, someone else's game,
+another site) and games only partly in the video.
+
+If it can't line them up (one game only, or several stream times fit), it says so and falls back
+to what's on screen. Ask the user when the stream started and run it again with
+`--stream-start "YYYY-MM-DD HH:MM"` (their local time). For a stream older than two months add
+`--month YYYY-MM`. If chess.com can't be reached, carry on with what's on screen and tell the user.
+
 It prints one line per game and saves `games.json` and a check picture per game in `checks/`.
 
 ## 3. Check every game
 
 Look at each `checks/NN.jpg` with the Read tool. Left: the frame just before the first move. Right:
-the frame just after the last move.
+the frame just after the game ended.
+
+With chess.com, look hardest at games marked `FINAL POSITION NOT CONFIRMED` or `NOT SEEN ON
+SCREEN`: the board may have been covered at the end (a popup, an alert, another scene), or the
+game was played off screen. Keep a game the user played on stream; remove one with no board in
+either picture and say so.
 
 - Left must show the **starting position** (both sides on their back two ranks). If a move has
   already been played there, the cut starts too late.
@@ -73,7 +96,7 @@ uv run --project "${CLAUDE_PLUGIN_ROOT}" chessvod cut "<file>"
 ```
 
 Writes `videos/01.mp4`, `02.mp4`, ... and an `NN.txt` beside each, with chapters for videos of
-several games. Cutting copies the streams: fast, no quality loss, and each cut starts at the
+several games and, with chess.com, the players, ratings, result and link of each game. Cutting copies the streams: fast, no quality loss, and each cut starts at the
 keyframe just before its start, so it can only begin a little earlier. `--reencode` cuts on the
 exact frame instead (slower).
 
@@ -101,7 +124,8 @@ shorten the text and run it again.
 ## 7. Titles
 
 Add a title and a short description at the top of each `NN.txt`, in the user's language, above
-the chapters. Keep them honest to what happens in the games.
+the chapters. Keep them honest to what happens in the games; with chess.com the opponents,
+ratings and results are in the file, and the description can link the games.
 
 ## 8. Hand it over
 

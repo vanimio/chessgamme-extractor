@@ -10,12 +10,15 @@ chessvod run <file>                  scan, plan and cut in one go
 """
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
-from chessvod import games, thumb
+from chessvod import chesscom, games, thumb, video
 from chessvod.cut import cut, stamp
 
 
@@ -40,21 +43,93 @@ def doctor(a):
     sys.exit(0 if ok else 1)
 
 
+def history_range(info: dict, month: str | None) -> tuple[float, float]:
+    """Which stretch of the chess.com history to fetch: the given month, or else the last two
+    months (as long as Twitch keeps VODs), reaching back to the file's creation date if older."""
+    if month:
+        y, m = map(int, month.split("-"))
+        since = datetime(y, m, 1, tzinfo=timezone.utc).timestamp()
+        nxt = datetime(y + (m == 12), m % 12 + 1, 1, tzinfo=timezone.utc).timestamp()
+        return since, nxt
+    now = time.time()
+    since = now - 62 * 86400
+    if info.get("created"):
+        try:
+            created = datetime.fromisoformat(info["created"].replace("Z", "+00:00")).timestamp()
+            since = min(since, created - 86400)
+        except ValueError:
+            pass
+    return since, now
+
+
+def describe(g: dict) -> str:
+    if not g.get("white"):
+        return f"{g['changes']} position changes  ended: {g['ended_by']}"
+    check = "final position matches chess.com" if g["final_checked"] else "FINAL POSITION NOT CONFIRMED"
+    seen = "" if g["seen"] else "  NOT SEEN ON SCREEN"
+    return f"{g['white']} vs {g['black']} {g['result']} ({g['termination']})  {check}{seen}"
+
+
+def stream_start(text: str | None) -> float | None:
+    """--stream-start "2026-12-05 19:00" (your local time) as Unix seconds."""
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M", "%d.%m.%Y %H:%M"):
+        try:
+            return datetime.strptime(text, fmt).timestamp()
+        except ValueError:
+            pass
+    sys.exit(f"--stream-start: can't read {text!r}, write it like 2026-12-05 19:00")
+
+
+def with_chesscom(src: str, found: list[dict], user: str, a) -> tuple[list[dict], dict]:
+    info = video.probe(src)
+    near = stream_start(a.stream_start)
+    since, until = history_range(info, a.month)
+    if near is not None:
+        since, until = min(since, near - 86400), max(until, near + 2 * 86400)
+    try:
+        api = chesscom.fetch(user, since, until)
+    except (OSError, ValueError) as err:
+        print(f"chess.com history not reachable ({err}); using what's on screen only")
+        return found, {}
+    offset, hits, ambiguous = chesscom.align(found, api, near=near)
+    if offset is None or ambiguous or (hits < 2 and len(found) >= 2) or (hits == 1 and near is None and len(api) > 1):
+        why = "several stream times fit equally well" if ambiguous else f"{hits} of {len(found)} games matched"
+        print(f"couldn't line the video up with {user}'s chess.com history ({len(api)} games fetched, {why}).\n"
+              f"  Using what's on screen only. Give the stream's start to fix this: --stream-start \"2026-12-05 19:00\"")
+        return found, {}
+    res = games.with_history(src, found, api, offset, info)
+    extra = {"chesscom": user, "offset": offset, "matched": hits,
+             "stream_start_utc": datetime.fromtimestamp(offset, timezone.utc).isoformat(),
+             "not_in_history": [found[i] for i in res["not_in_history"]], "partial": res["partial"]}
+    print(f"lined up with {user}'s chess.com history: {hits} games matched, "
+          f"video starts at {datetime.fromtimestamp(offset).strftime('%Y-%m-%d %H:%M:%S')}")
+    for g in extra["not_in_history"]:
+        print(f"  on screen but not in the history, left out: {stamp(g['first_move'])}-{stamp(g['last_move'])}")
+    for g in res["partial"]:
+        print(f"  only partly in the video, left out: {g['white']} vs {g['black']} ({stamp(max(g['from'], 0))}-{stamp(g['to'])})")
+    return res["games"], extra
+
+
 def scan(a):
     src, work = a.source, workdir(a.source)
     found, samples = games.scan(src, progress=lambda t: print(f"  scanned {stamp(t)}", flush=True))
-    (work / "games.json").write_text(json.dumps({"source": str(Path(src).resolve()), "games": found}, indent=1),
+    extra: dict = {}
+    user = a.chesscom or os.environ.get("CHESSVOD_CHESSCOM")
+    if user:
+        found, extra = with_chesscom(src, found, user, a)
+    (work / "games.json").write_text(json.dumps({"source": str(Path(src).resolve()), **extra, "games": found}, indent=1),
                                      encoding="utf-8")
     (work / "readings.json").write_text(json.dumps(samples), encoding="utf-8")
     checks = work / "checks"
     checks.mkdir(exist_ok=True)
     for k, g in enumerate(found, 1):
         thumb.sheet(src, [(f"#{k} start {stamp(g['first_move'] - 1)}: before the first move", g["first_move"] - 1.0),
-                          (f"#{k} end {stamp(g['last_move'] + 1)}: after the last move", g["last_move"] + 1.0)],
+                          (f"#{k} end {stamp(games.ends(g) + 1)}: after the game ended", games.ends(g) + 1.0)],
                     checks / f"{k:02d}.jpg")
         print(f"#{k:<2} {stamp(g['cut'][0])}-{stamp(g['cut'][1])}  ({stamp(games.length(g))})  "
-              f"first move {stamp(g['first_move'])}  last move {stamp(g['last_move'])}  "
-              f"{g['changes']} position changes  ended: {g['ended_by']}")
+              f"first move {stamp(g['first_move'])}  last move {stamp(g['last_move'])}  {describe(g)}")
     print(f"{len(found)} games -> {(work / 'games.json').resolve()}")
     print(f"check pictures -> {checks.resolve()}")
 
@@ -86,9 +161,16 @@ def cut_all(a):
         starts = cut(a.source, v["spans"], path, a.reencode, a.encoder)
         notes = [f"Video {n:02d}: {len(v['games'])} game(s), {stamp(v['length'])}", ""]
         if len(v["games"]) > 1:
-            notes += ["Chapters:"] + [f"{stamp(s)} Game {k}" for k, s in enumerate(starts, 1)] + [""]
+            notes += ["Chapters:"] + [f"{stamp(s)} Game {k}" + (f": {found[i]['white']} vs {found[i]['black']} ({found[i]['result']})"
+                                                               if found[i].get("white") else "")
+                                      for k, (s, i) in enumerate(zip(starts, v["games"]), 1)] + [""]
         notes += ["In the stream:"] + [f"Game {k}: {stamp(found[i]['cut'][0])}-{stamp(found[i]['cut'][1])}"
                                        for k, i in enumerate(v["games"], 1)]
+        if any(found[i].get("url") for i in v["games"]):
+            notes += ["", "chess.com:"] + [f"Game {k}: {found[i]['white']} ({found[i]['white_rating']}) vs "
+                                           f"{found[i]['black']} ({found[i]['black_rating']}) {found[i]['result']}, "
+                                           f"{found[i]['termination']}, {found[i]['url']}"
+                                           for k, i in enumerate(v["games"], 1) if found[i].get("url")]
         path.with_suffix(".txt").write_text("\n".join(notes) + "\n", encoding="utf-8")
         print(f"video {n:02d} -> {path.resolve()}")
 
@@ -132,6 +214,11 @@ def main():
     ap.add_argument("cmd", choices=["doctor", "scan", "plan", "cut", "frames", "thumb", "run"])
     ap.add_argument("source", nargs="?", help="the VOD file")
     ap.add_argument("n", nargs="?", type=int, help="frames, thumb: the video number")
+    ap.add_argument("--chesscom", help="scan: chess.com username, to line the games up with its history "
+                                       "(or set CHESSVOD_CHESSCOM)")
+    ap.add_argument("--month", help="scan: the month of the stream, YYYY-MM, if it's older than two months")
+    ap.add_argument("--stream-start", help='scan: when the video starts, your local time ("2026-12-05 19:00"), '
+                                           "if the games alone don't line up with the history")
     ap.add_argument("--short", type=float, default=15, help="plan: games shorter than this many minutes are joined")
     ap.add_argument("--target", type=float, default=20, help="plan: until joined games reach this many minutes")
     ap.add_argument("--reencode", action="store_true", help="cut: cut on the exact frame instead of copying")

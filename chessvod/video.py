@@ -12,12 +12,13 @@ from chessvod.board import READ_W
 
 def probe(path: str) -> dict:
     out = subprocess.run(["ffprobe", "-v", "error", "-of", "json", "-select_streams", "v:0", "-show_entries",
-                          "stream=width,height,r_frame_rate:format=duration", path],
+                          "stream=width,height,r_frame_rate:format=duration:format_tags=creation_time", path],
                          capture_output=True, check=True, text=True).stdout
     info = json.loads(out)
     v = info["streams"][0]
     return {"width": int(v["width"]), "height": int(v["height"]),
-            "duration": float(info["format"]["duration"])}
+            "duration": float(info["format"]["duration"]),
+            "created": info["format"].get("tags", {}).get("creation_time")}
 
 
 def _size(info: dict) -> tuple[int, int]:
